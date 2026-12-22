@@ -6,17 +6,40 @@ import { authenticate, AuthRequest } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import { ApiError, sendSuccess } from "../../utils/ApiResponse";
 import { calculateFeeBreakdown, generateRefCode, logAudit, notifyUser } from "../../utils/helpers";
-import { acquireSlotLock, delCacheByPrefix, releaseSlotLock } from "../../config/redis";
+import {
+  REDIS_CHANNELS,
+  acquireSlotLock,
+  clearSlotHold,
+  delCacheByPrefix,
+  hasActiveSlotHold,
+  publishEvent,
+  releaseSlotLock,
+  setSlotHold,
+} from "../../config/redis";
 import { emitToVenue } from "../../config/socket";
 
 const router = Router();
-const HOLD_DURATION_MS = 10 * 60 * 1000; // 10-minute slot hold window
+const HOLD_DURATION_SECONDS = 600; // 10 minutes
+const HOLD_DURATION_MS = HOLD_DURATION_SECONDS * 1000;
 
 export async function expireStaleHolds() {
   await Booking.updateMany(
     { status: "held", holdExpiresAt: { $lte: new Date() } },
     { $set: { status: "expired" } }
   );
+}
+
+async function broadcastSlotUpdate(payload: {
+  venueId: string;
+  date: string;
+  resourceName: string;
+  startTime: string;
+  status: string;
+}) {
+  const published = await publishEvent(REDIS_CHANNELS.SLOTS, payload);
+  if (!published) {
+    emitToVenue(payload.venueId, "slot:updated", payload);
+  }
 }
 
 router.use(authenticate);
@@ -67,6 +90,7 @@ router.post(
       const venue = await Venue.findById(venueId);
       if (!venue || !venue.isActive) throw new ApiError(404, "Venue not found");
 
+      const redisHeld = await hasActiveSlotHold(String(venueId), courtName, date, startTime);
       const conflict = await Booking.findOne({
         venue: venueId,
         resourceName: courtName,
@@ -74,7 +98,7 @@ router.post(
         status: { $in: ["held", "pending", "confirmed", "in_progress"] },
         $or: [{ startTime: { $lt: endTime }, endTime: { $gt: startTime } }],
       });
-      if (conflict) {
+      if (redisHeld || conflict) {
         throw new ApiError(409, "Selected time slot is currently held or already booked");
       }
 
@@ -101,10 +125,12 @@ router.post(
         notes,
       });
 
+      await setSlotHold(String(venueId), courtName, date, startTime, String(booking._id), HOLD_DURATION_SECONDS);
       await delCacheByPrefix(`venues:slots:${venueId}:`);
-      emitToVenue(String(venueId), "slot:updated", {
-        venueId,
+      await broadcastSlotUpdate({
+        venueId: String(venueId),
         date,
+        resourceName: courtName,
         startTime,
         status: "held",
       });
@@ -144,6 +170,19 @@ router.patch("/:id/status", async (req: AuthRequest, res: Response) => {
     booking.cancelledAt = new Date();
   }
   await booking.save();
+
+  const venueId = String((booking.venue as { _id?: unknown })?._id || booking.venue);
+  if (["confirmed", "cancelled", "completed"].includes(status)) {
+    await clearSlotHold(venueId, booking.resourceName, booking.date, booking.startTime);
+    await delCacheByPrefix(`venues:slots:${venueId}:`);
+    await broadcastSlotUpdate({
+      venueId,
+      date: booking.date,
+      resourceName: booking.resourceName,
+      startTime: booking.startTime,
+      status: status === "cancelled" ? "available" : "booked",
+    });
+  }
 
   await logAudit({
     actor: req.user!.id,

@@ -1,18 +1,18 @@
 import { Booking } from "../models/Booking.model";
-import { delCacheByPrefix } from "../config/redis";
+import { REDIS_CHANNELS, clearSlotHold, delCacheByPrefix, publishEvent } from "../config/redis";
 import { emitToVenue } from "../config/socket";
 import { notifyUser } from "../utils/helpers";
 import logger from "../config/logger";
 
 export function startBackgroundWorkers() {
-  // Run every 60 seconds: expire stale held bookings & emit live slot updates
+  // Run every 60 seconds: expire stale held bookings & publish live slot updates via Redis Pub/Sub
   const timer = setInterval(async () => {
     try {
       const expired = await Booking.find({
         status: "held",
         holdExpiresAt: { $lte: new Date() },
       })
-        .select("_id venue user bookingNumber date startTime")
+        .select("_id venue user bookingNumber resourceName date startTime")
         .lean();
 
       if (!expired.length) return;
@@ -24,8 +24,21 @@ export function startBackgroundWorkers() {
 
       for (const b of expired) {
         const venueId = String(b.venue);
+        await clearSlotHold(venueId, b.resourceName || "Main Court", b.date, b.startTime);
         await delCacheByPrefix(`venues:slots:${venueId}:`);
-        emitToVenue(venueId, "slot:updated", { venueId, date: b.date, startTime: b.startTime, status: "available" });
+
+        const payload = {
+          venueId,
+          date: b.date,
+          resourceName: b.resourceName || "Main Court",
+          startTime: b.startTime,
+          status: "available",
+        };
+        const published = await publishEvent(REDIS_CHANNELS.SLOTS, payload);
+        if (!published) {
+          emitToVenue(venueId, "slot:updated", payload);
+        }
+
         await notifyUser(
           b.user,
           "booking_cancelled",

@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { Notification, NotificationType } from "../models/Notification.model";
 import { AuditLog } from "../models/AuditLog.model";
 import { emitToUser } from "../config/socket";
+import { REDIS_CHANNELS, publishEvent } from "../config/redis";
 
 export const PLATFORM_FEE_RATE = 0.05; // 5% platform fee
 
@@ -25,7 +26,13 @@ export async function notifyUser(
 ) {
   try {
     const doc = await Notification.create({ user: userId, type, title, body, data });
-    emitToUser(String(userId), "notification:new", doc);
+    const published = await publishEvent(REDIS_CHANNELS.NOTIFICATIONS, {
+      userId: String(userId),
+      notification: doc,
+    });
+    if (!published) {
+      emitToUser(String(userId), "notification:new", doc);
+    }
   } catch {
     // Non-blocking notification failure
   }

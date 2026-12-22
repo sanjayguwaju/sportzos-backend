@@ -12,6 +12,7 @@ import { authenticate, authorize, AuthRequest } from "../../middleware/auth.midd
 import { validateRequest } from "../../middleware/validate.middleware";
 import { ApiError, sendSuccess } from "../../utils/ApiResponse";
 import { calculateFeeBreakdown, generateRefCode, logAudit, notifyUser } from "../../utils/helpers";
+import { REDIS_CHANNELS, clearSlotHold, delCacheByPrefix, publishEvent } from "../../config/redis";
 import {
   generateEsewaSignature,
   initiateKhaltiPayment,
@@ -23,11 +24,27 @@ const router = Router();
 
 async function settlePaymentReference(payment: InstanceType<typeof Payment>) {
   if (payment.referenceType === "booking") {
-    await Booking.findByIdAndUpdate(payment.referenceId, {
-      paymentStatus: "paid",
-      status: "confirmed",
-      $unset: { holdExpiresAt: 1 },
-    });
+    const booking = await Booking.findByIdAndUpdate(
+      payment.referenceId,
+      {
+        paymentStatus: "paid",
+        status: "confirmed",
+        $unset: { holdExpiresAt: 1 },
+      },
+      { new: true }
+    );
+    if (booking) {
+      const venueId = String(booking.venue);
+      await clearSlotHold(venueId, booking.resourceName, booking.date, booking.startTime);
+      await delCacheByPrefix(`venues:slots:${venueId}:`);
+      await publishEvent(REDIS_CHANNELS.SLOTS, {
+        venueId,
+        date: booking.date,
+        resourceName: booking.resourceName,
+        startTime: booking.startTime,
+        status: "booked",
+      });
+    }
   } else if (payment.referenceType === "coach_session") {
     await CoachSession.findByIdAndUpdate(payment.referenceId, { paymentStatus: "paid", status: "confirmed" });
   } else if (payment.referenceType === "event") {

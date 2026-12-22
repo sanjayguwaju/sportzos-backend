@@ -1,7 +1,7 @@
 import { createServer } from "http";
 import { env } from "./config/env";
 import { connectDatabase } from "./config/database";
-import { redis } from "./config/redis";
+import { connectRedisClients, quitRedisClients } from "./config/redis";
 import { initSocket } from "./config/socket";
 import { startBackgroundWorkers } from "./workers/scheduler";
 import app from "./app";
@@ -9,7 +9,7 @@ import logger from "./config/logger";
 
 async function start() {
   await connectDatabase();
-  redis.connect().catch(() => {});
+  await connectRedisClients();
 
   const server = createServer(app);
   initSocket(server);
@@ -26,7 +26,7 @@ async function start() {
   process.on("SIGTERM", async () => {
     logger.info("SIGTERM received — shutting down");
     server.close();
-    await redis.quit().catch(() => {});
+    await quitRedisClients();
     process.exit(0);
   });
 }
