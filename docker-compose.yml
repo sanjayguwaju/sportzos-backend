@@ -1,3 +1,5 @@
+name: sportzos
+
 services:
   mongo:
     image: mongo:7
