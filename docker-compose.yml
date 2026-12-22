@@ -3,6 +3,7 @@ name: sportzos
 services:
   mongo:
     image: mongo:7
+    container_name: sportzos-mongo
     restart: unless-stopped
     volumes:
       - mongo_data:/data/db
@@ -16,6 +17,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    container_name: sportzos-redis
     restart: unless-stopped
     volumes:
       - redis_data:/data
@@ -29,6 +31,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    container_name: sportzos-backend
     restart: unless-stopped
     ports:
       - "8085:8081"
