@@ -1,0 +1,449 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SME — Sports Management Ecosystem API",
+    "version": "1.0.0",
+    "description": "Complete REST API documentation for the Sports Management Ecosystem (Venues, Live Slots & Holds, Bookings, Coaches, Events & Ticketing, Marketplace & Cart, eSewa/Khalti Payments, Refunds, Settlements, Notifications, and Admin)."
+  },
+  "servers": [
+    { "url": "http://localhost:8085", "description": "Docker Compose Backend" },
+    { "url": "http://localhost:8081", "description": "Local Dev Backend" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Health check (MongoDB & Redis status)",
+        "security": [],
+        "responses": { "200": { "description": "API, MongoDB, and Redis health status" } }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new user",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "email", "password"],
+                "properties": {
+                  "name": { "type": "string", "example": "Aarav Maharjan" },
+                  "email": { "type": "string", "example": "aarav@sme.com" },
+                  "phone": { "type": "string", "example": "9800000005" },
+                  "password": { "type": "string", "example": "password123" },
+                  "role": { "type": "string", "enum": ["player", "venue_owner", "coach", "organizer"] },
+                  "city": { "type": "string", "example": "Kathmandu" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Registered with JWT tokens" } }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Sign in with email and password",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string", "example": "admin@sme.com" },
+                  "password": { "type": "string", "example": "password123" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Access & refresh tokens" } }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Get current authenticated user",
+        "responses": { "200": { "description": "User profile" } }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Refresh access token",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["refreshToken"],
+                "properties": { "refreshToken": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "New access & refresh tokens" } }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "List all users (Admin only)",
+        "responses": { "200": { "description": "List of users" } }
+      }
+    },
+    "/api/v1/users/me": {
+      "patch": {
+        "tags": ["Users"],
+        "summary": "Update own profile",
+        "responses": { "200": { "description": "Updated profile" } }
+      }
+    },
+    "/api/v1/users/{id}/status": {
+      "patch": {
+        "tags": ["Users"],
+        "summary": "Activate/deactivate user or change role (Admin only)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "User updated" } }
+      }
+    },
+    "/api/v1/venues": {
+      "get": {
+        "tags": ["Venues"],
+        "summary": "List venues (Redis cached, filterable by sport, city, status, search)",
+        "security": [],
+        "parameters": [
+          { "name": "sport", "in": "query", "schema": { "type": "string" } },
+          { "name": "city", "in": "query", "schema": { "type": "string" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "List of venues" } }
+      },
+      "post": {
+        "tags": ["Venues"],
+        "summary": "Create a new venue (Venue Owner / Admin)",
+        "responses": { "201": { "description": "Venue created" } }
+      }
+    },
+    "/api/v1/venues/{id}": {
+      "get": {
+        "tags": ["Venues"],
+        "summary": "Get venue details",
+        "security": [],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Venue details" } }
+      },
+      "patch": {
+        "tags": ["Venues"],
+        "summary": "Update venue",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Venue updated" } }
+      },
+      "delete": {
+        "tags": ["Venues"],
+        "summary": "Soft-delete venue",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Venue removed" } }
+      }
+    },
+    "/api/v1/venues/{id}/slots": {
+      "get": {
+        "tags": ["Venues"],
+        "summary": "Get hourly slot availability (Redis cached, auto-expires stale holds)",
+        "security": [],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "date", "in": "query", "schema": { "type": "string", "example": "2026-12-22" } },
+          { "name": "resourceName", "in": "query", "schema": { "type": "string", "example": "Court A (5v5)" } }
+        ],
+        "responses": { "200": { "description": "Hourly slots with available/held/booked status" } }
+      }
+    },
+    "/api/v1/venues/{id}/approve": {
+      "patch": {
+        "tags": ["Venues"],
+        "summary": "Approve or reject venue (Admin only)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Venue approval updated" } }
+      }
+    },
+    "/api/v1/bookings": {
+      "get": {
+        "tags": ["Bookings"],
+        "summary": "List bookings for current user / venue owner / admin",
+        "responses": { "200": { "description": "List of bookings" } }
+      },
+      "post": {
+        "tags": ["Bookings"],
+        "summary": "Hold a venue slot for 10 minutes (uses Redis distributed slot lock)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["venue", "sportType", "date", "startTime", "endTime"],
+                "properties": {
+                  "venue": { "type": "string" },
+                  "resourceName": { "type": "string", "example": "Court A (5v5)" },
+                  "sportType": { "type": "string", "example": "Futsal" },
+                  "date": { "type": "string", "example": "2026-12-22" },
+                  "startTime": { "type": "string", "example": "18:00" },
+                  "endTime": { "type": "string", "example": "19:00" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Slot held for 10 minutes" } }
+      }
+    },
+    "/api/v1/bookings/{id}/status": {
+      "patch": {
+        "tags": ["Bookings"],
+        "summary": "Update booking status (confirm, cancel, complete, no_show)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Booking updated" } }
+      }
+    },
+    "/api/v1/coaches": {
+      "get": {
+        "tags": ["Coaches"],
+        "summary": "List coaches",
+        "security": [],
+        "responses": { "200": { "description": "List of coaches" } }
+      },
+      "post": {
+        "tags": ["Coaches"],
+        "summary": "Create or update coach profile",
+        "responses": { "201": { "description": "Coach profile saved" } }
+      }
+    },
+    "/api/v1/coaches/sessions/list": {
+      "get": {
+        "tags": ["Coaches"],
+        "summary": "List coaching sessions",
+        "responses": { "200": { "description": "List of coaching sessions" } }
+      }
+    },
+    "/api/v1/coaches/sessions": {
+      "post": {
+        "tags": ["Coaches"],
+        "summary": "Book a coaching session",
+        "responses": { "201": { "description": "Session booked" } }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": ["Events"],
+        "summary": "List tournaments and events",
+        "security": [],
+        "responses": { "200": { "description": "List of events" } }
+      },
+      "post": {
+        "tags": ["Events"],
+        "summary": "Create an event (Organizer / Admin)",
+        "responses": { "201": { "description": "Event created" } }
+      }
+    },
+    "/api/v1/events/{id}/register": {
+      "post": {
+        "tags": ["Events"],
+        "summary": "Register for an event and receive a ticket code",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "201": { "description": "Ticket issued" } }
+      }
+    },
+    "/api/v1/events/tickets/{ticketCode}/checkin": {
+      "post": {
+        "tags": ["Events"],
+        "summary": "Check in an event ticket (Organizer / Admin)",
+        "parameters": [{ "name": "ticketCode", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Ticket checked in" } }
+      }
+    },
+    "/api/v1/events/registrations/me": {
+      "get": {
+        "tags": ["Events"],
+        "summary": "Get current user's event tickets",
+        "responses": { "200": { "description": "My event registrations" } }
+      }
+    },
+    "/api/v1/marketplace/products": {
+      "get": {
+        "tags": ["Marketplace"],
+        "summary": "List marketplace products",
+        "security": [],
+        "responses": { "200": { "description": "List of products" } }
+      },
+      "post": {
+        "tags": ["Marketplace"],
+        "summary": "List a new product",
+        "responses": { "201": { "description": "Product created" } }
+      }
+    },
+    "/api/v1/marketplace/cart": {
+      "get": {
+        "tags": ["Marketplace"],
+        "summary": "Get shopping cart",
+        "responses": { "200": { "description": "User cart" } }
+      }
+    },
+    "/api/v1/marketplace/cart/items": {
+      "post": {
+        "tags": ["Marketplace"],
+        "summary": "Add item to cart",
+        "responses": { "200": { "description": "Cart updated" } }
+      }
+    },
+    "/api/v1/marketplace/cart/items/{productId}": {
+      "delete": {
+        "tags": ["Marketplace"],
+        "summary": "Remove item from cart",
+        "parameters": [{ "name": "productId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Item removed" } }
+      }
+    },
+    "/api/v1/marketplace/cart/checkout": {
+      "post": {
+        "tags": ["Marketplace"],
+        "summary": "Checkout cart and create order",
+        "responses": { "201": { "description": "Order placed" } }
+      }
+    },
+    "/api/v1/marketplace/orders": {
+      "get": {
+        "tags": ["Marketplace"],
+        "summary": "List orders",
+        "responses": { "200": { "description": "List of orders" } }
+      },
+      "post": {
+        "tags": ["Marketplace"],
+        "summary": "Place direct order",
+        "responses": { "201": { "description": "Order placed" } }
+      }
+    },
+    "/api/v1/payments": {
+      "get": {
+        "tags": ["Payments"],
+        "summary": "List payments",
+        "responses": { "200": { "description": "Payment history" } }
+      }
+    },
+    "/api/v1/payments/initiate": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Initiate payment (eSewa, Khalti, bank_transfer, cash) with optional idempotencyKey",
+        "responses": { "201": { "description": "Payment initiated" } }
+      }
+    },
+    "/api/v1/payments/{id}/verify": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Verify and complete payment",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Payment verified" } }
+      }
+    },
+    "/api/v1/payments/refunds": {
+      "get": {
+        "tags": ["Payments"],
+        "summary": "List refunds",
+        "responses": { "200": { "description": "List of refunds" } }
+      }
+    },
+    "/api/v1/payments/{id}/refund": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Request or process a refund",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "201": { "description": "Refund recorded" } }
+      }
+    },
+    "/api/v1/payments/settlements": {
+      "get": {
+        "tags": ["Payments"],
+        "summary": "List settlements",
+        "responses": { "200": { "description": "List of settlements" } }
+      }
+    },
+    "/api/v1/payments/settlements/generate": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Generate settlements for unsettled completed payments (Admin only)",
+        "responses": { "201": { "description": "Settlements generated" } }
+      }
+    },
+    "/api/v1/payments/settlements/{id}/payout": {
+      "patch": {
+        "tags": ["Payments"],
+        "summary": "Mark settlement as paid (Admin only)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Settlement paid" } }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": ["Notifications"],
+        "summary": "List user notifications",
+        "responses": { "200": { "description": "Notifications list" } }
+      }
+    },
+    "/api/v1/notifications/unread-count": {
+      "get": {
+        "tags": ["Notifications"],
+        "summary": "Get unread notification count",
+        "responses": { "200": { "description": "Unread count" } }
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "patch": {
+        "tags": ["Notifications"],
+        "summary": "Mark notification as read",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Marked as read" } }
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "patch": {
+        "tags": ["Notifications"],
+        "summary": "Mark all notifications as read",
+        "responses": { "200": { "description": "All marked as read" } }
+      }
+    },
+    "/api/v1/admin/dashboard": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get dashboard KPIs and recent bookings",
+        "responses": { "200": { "description": "Dashboard stats" } }
+      }
+    },
+    "/api/v1/admin/audit-logs": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get audit logs (Admin only)",
+        "responses": { "200": { "description": "Audit logs" } }
+      }
+    }
+  }
+}
