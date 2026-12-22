@@ -40,7 +40,8 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             cd /opt/shared/projects/sportzos-backend
-            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u sanjayguwaju --password-stdin
+            # Uncomment if the GHCR package is private:
+            # echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u sanjayguwaju --password-stdin
             cp current_version.txt previous_version.txt 2>/dev/null || true
             echo "${{ github.sha }}" > current_version.txt
             sed -i "s/^VERSION=.*/VERSION=${{ github.sha }}/" .env
