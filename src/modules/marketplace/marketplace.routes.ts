@@ -6,7 +6,7 @@ import { Cart } from "../../models/Cart.model";
 import { authenticate, AuthRequest } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import { ApiError, sendSuccess } from "../../utils/ApiResponse";
-import { generateRefCode, notifyUser } from "../../utils/helpers";
+import { generateRefCode, logAudit, notifyUser } from "../../utils/helpers";
 
 const router = Router();
 
@@ -208,6 +208,47 @@ router.post(
     );
 
     return sendSuccess(res, order, "Order placed", 201);
+  }
+);
+
+router.patch(
+  "/orders/:id/status",
+  authenticate,
+  [
+    body("status")
+      .isIn(["pending", "confirmed", "processing", "ready_for_pickup", "shipped", "delivered", "cancelled"])
+      .withMessage("Invalid order status"),
+    validateRequest,
+  ],
+  async (req: AuthRequest, res: Response) => {
+    const order = await Order.findById(req.params.id);
+    if (!order) throw new ApiError(404, "Order not found");
+
+    const isOwnerBuyer = String(order.buyer) === req.user!.id;
+    if (req.user!.role !== "admin" && !(isOwnerBuyer && req.body.status === "cancelled")) {
+      throw new ApiError(403, "Not allowed to update this order status");
+    }
+
+    order.status = req.body.status;
+    await order.save();
+
+    await notifyUser(
+      order.buyer,
+      "order_confirmed",
+      `Order ${req.body.status.replace(/_/g, " ")}`,
+      `Your order ${order.orderNumber} status is now ${req.body.status.replace(/_/g, " ")}.`,
+      { orderId: order._id }
+    );
+
+    await logAudit({
+      actor: req.user!.id,
+      action: `order.${req.body.status}`,
+      entityType: "Order",
+      entityId: String(order._id),
+      details: { orderNumber: order.orderNumber, status: req.body.status },
+    });
+
+    return sendSuccess(res, order, `Order ${req.body.status}`);
   }
 );
 

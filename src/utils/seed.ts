@@ -7,35 +7,49 @@ import { Event } from "../models/Event.model";
 import { Product } from "../models/Product.model";
 import { Booking } from "../models/Booking.model";
 import { Payment } from "../models/Payment.model";
+import { CoachSession } from "../models/CoachSession.model";
+import { EventRegistration } from "../models/EventRegistration.model";
+import { Order } from "../models/Order.model";
+import { Cart } from "../models/Cart.model";
+import { Refund } from "../models/Refund.model";
+import { Settlement } from "../models/Settlement.model";
+import { Notification } from "../models/Notification.model";
+import { Review } from "../models/Review.model";
+import { AuditLog } from "../models/AuditLog.model";
 import logger from "../config/logger";
+
+async function clearAll() {
+  await Promise.all([
+    User.deleteMany({}),
+    Venue.deleteMany({}),
+    Coach.deleteMany({}),
+    CoachSession.deleteMany({}),
+    Event.deleteMany({}),
+    EventRegistration.deleteMany({}),
+    Product.deleteMany({}),
+    Cart.deleteMany({}),
+    Order.deleteMany({}),
+    Booking.deleteMany({}),
+    Payment.deleteMany({}),
+    Refund.deleteMany({}),
+    Settlement.deleteMany({}),
+    Notification.deleteMany({}),
+    Review.deleteMany({}),
+    AuditLog.deleteMany({}),
+  ]);
+}
 
 async function seed() {
   await connectDatabase();
 
   if (process.argv.includes("--clear")) {
-    await Promise.all([
-      User.deleteMany({}),
-      Venue.deleteMany({}),
-      Coach.deleteMany({}),
-      Event.deleteMany({}),
-      Product.deleteMany({}),
-      Booking.deleteMany({}),
-      Payment.deleteMany({}),
-    ]);
-    logger.info("Cleared all SME collections.");
+    await clearAll();
+    logger.info("Cleared all SportzOS collections.");
     await mongoose.disconnect();
     return;
   }
 
-  await Promise.all([
-    User.deleteMany({}),
-    Venue.deleteMany({}),
-    Coach.deleteMany({}),
-    Event.deleteMany({}),
-    Product.deleteMany({}),
-    Booking.deleteMany({}),
-    Payment.deleteMany({}),
-  ]);
+  await clearAll();
 
   const [admin, owner, coachUser, organizer, player] = await User.create([
     {

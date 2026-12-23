@@ -1,13 +1,13 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "SME — Sports Management Ecosystem API",
-    "version": "1.0.0",
-    "description": "Complete REST API documentation for the Sports Management Ecosystem (Venues, Live Slots & Holds, Bookings, Coaches, Events & Ticketing, Marketplace & Cart, eSewa/Khalti Payments, Refunds, Settlements, Notifications, and Admin)."
+    "title": "SportzOS — Sports Management Ecosystem API",
+    "version": "1.1.0",
+    "description": "Complete REST API documentation for SportzOS (Venues, Multi-court Pricing & Live Redis Slot Holds, Bookings, Coaches, Events & Ticketing, Marketplace & Cart, eSewa/Khalti Payments & Webhooks, Refunds, Settlements, Reviews, Uploads, Notifications via Redis Pub/Sub, and Admin)."
   },
   "servers": [
-    { "url": "http://localhost:8085", "description": "Docker Compose Backend" },
-    { "url": "http://localhost:8081", "description": "Local Dev Backend" }
+    { "url": "https://sportzos-api.tecobit.com.np", "description": "Production VPS Backend" },
+    { "url": "http://localhost:8085", "description": "Local Docker Backend" }
   ],
   "components": {
     "securitySchemes": {
@@ -78,6 +78,49 @@
         "responses": { "200": { "description": "Access & refresh tokens" } }
       }
     },
+    "/api/v1/auth/otp/send": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Send 6-digit login OTP to phone (stored in Redis with 5-min TTL)",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["phone"],
+                "properties": { "phone": { "type": "string", "example": "9800000005" } }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "OTP sent" } }
+      }
+    },
+    "/api/v1/auth/otp/verify": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Verify phone OTP and issue JWT tokens",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["phone", "otp"],
+                "properties": {
+                  "phone": { "type": "string", "example": "9800000005" },
+                  "otp": { "type": "string", "example": "123456" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Authenticated via Phone OTP" } }
+      }
+    },
     "/api/v1/auth/me": {
       "get": {
         "tags": ["Auth"],
@@ -115,8 +158,15 @@
     "/api/v1/users/me": {
       "patch": {
         "tags": ["Users"],
-        "summary": "Update own profile",
+        "summary": "Update own profile (name, phone, city, avatar)",
         "responses": { "200": { "description": "Updated profile" } }
+      }
+    },
+    "/api/v1/users/me/password": {
+      "patch": {
+        "tags": ["Users"],
+        "summary": "Change own password",
+        "responses": { "200": { "description": "Password updated" } }
       }
     },
     "/api/v1/users/{id}/status": {
@@ -169,14 +219,30 @@
     "/api/v1/venues/{id}/slots": {
       "get": {
         "tags": ["Venues"],
-        "summary": "Get hourly slot availability (Redis cached, auto-expires stale holds)",
+        "summary": "Get hourly slot availability with peak pricing rules & blocked dates (Redis cached)",
         "security": [],
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "date", "in": "query", "schema": { "type": "string", "example": "2026-12-22" } },
+          { "name": "date", "in": "query", "schema": { "type": "string", "example": "2026-12-23" } },
           { "name": "resourceName", "in": "query", "schema": { "type": "string", "example": "Court A (5v5)" } }
         ],
-        "responses": { "200": { "description": "Hourly slots with available/held/booked status" } }
+        "responses": { "200": { "description": "Hourly slots with available/held/booked/blocked status" } }
+      }
+    },
+    "/api/v1/venues/{id}/resources": {
+      "patch": {
+        "tags": ["Venues"],
+        "summary": "Update venue courts/resources (Owner / Admin)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Venue resources updated" } }
+      }
+    },
+    "/api/v1/venues/{id}/schedule": {
+      "patch": {
+        "tags": ["Venues"],
+        "summary": "Update operating hours, peak pricing rules, and blocked dates (Owner / Admin)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Schedule & pricing updated" } }
       }
     },
     "/api/v1/venues/{id}/approve": {
@@ -195,7 +261,7 @@
       },
       "post": {
         "tags": ["Bookings"],
-        "summary": "Hold a venue slot for 10 minutes (uses Redis distributed slot lock)",
+        "summary": "Hold a venue slot for 10 minutes (Redis distributed slot lock + dynamic pricing)",
         "requestBody": {
           "required": true,
           "content": {
@@ -207,7 +273,7 @@
                   "venue": { "type": "string" },
                   "resourceName": { "type": "string", "example": "Court A (5v5)" },
                   "sportType": { "type": "string", "example": "Futsal" },
-                  "date": { "type": "string", "example": "2026-12-22" },
+                  "date": { "type": "string", "example": "2026-12-23" },
                   "startTime": { "type": "string", "example": "18:00" },
                   "endTime": { "type": "string", "example": "19:00" }
                 }
@@ -253,6 +319,14 @@
         "responses": { "201": { "description": "Session booked" } }
       }
     },
+    "/api/v1/coaches/sessions/{id}/status": {
+      "patch": {
+        "tags": ["Coaches"],
+        "summary": "Update coaching session status (confirm, complete, cancel)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Session status updated" } }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": ["Events"],
@@ -272,6 +346,14 @@
         "summary": "Register for an event and receive a ticket code",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": { "201": { "description": "Ticket issued" } }
+      }
+    },
+    "/api/v1/events/{id}/registrations": {
+      "get": {
+        "tags": ["Events"],
+        "summary": "List registrations for an event (Organizer / Admin)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Event registrations" } }
       }
     },
     "/api/v1/events/tickets/{ticketCode}/checkin": {
@@ -343,6 +425,14 @@
         "responses": { "201": { "description": "Order placed" } }
       }
     },
+    "/api/v1/marketplace/orders/{id}/status": {
+      "patch": {
+        "tags": ["Marketplace"],
+        "summary": "Update order fulfillment status",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Order updated" } }
+      }
+    },
     "/api/v1/payments": {
       "get": {
         "tags": ["Payments"],
@@ -365,6 +455,22 @@
         "responses": { "200": { "description": "Payment verified" } }
       }
     },
+    "/api/v1/payments/webhooks/esewa": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Public eSewa v2 HMAC-SHA256 callback webhook",
+        "security": [],
+        "responses": { "200": { "description": "eSewa webhook processed" } }
+      }
+    },
+    "/api/v1/payments/webhooks/khalti": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Public Khalti v2 lookup webhook",
+        "security": [],
+        "responses": { "200": { "description": "Khalti webhook processed" } }
+      }
+    },
     "/api/v1/payments/refunds": {
       "get": {
         "tags": ["Payments"],
@@ -378,6 +484,14 @@
         "summary": "Request or process a refund",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": { "201": { "description": "Refund recorded" } }
+      }
+    },
+    "/api/v1/payments/refunds/{id}/status": {
+      "patch": {
+        "tags": ["Payments"],
+        "summary": "Approve or reject a pending refund (Admin only)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Refund status updated" } }
       }
     },
     "/api/v1/payments/settlements": {
@@ -400,6 +514,34 @@
         "summary": "Mark settlement as paid (Admin only)",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": { "200": { "description": "Settlement paid" } }
+      }
+    },
+    "/api/v1/reviews": {
+      "get": {
+        "tags": ["Reviews"],
+        "summary": "List reviews by targetType (venue, coach, product) and targetId",
+        "security": [],
+        "responses": { "200": { "description": "List of reviews" } }
+      },
+      "post": {
+        "tags": ["Reviews"],
+        "summary": "Create or update a review and recalculate average rating",
+        "responses": { "201": { "description": "Review submitted" } }
+      }
+    },
+    "/api/v1/reviews/{id}": {
+      "delete": {
+        "tags": ["Reviews"],
+        "summary": "Delete a review",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Review deleted" } }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": ["Uploads"],
+        "summary": "Upload an image or PDF via multipart/form-data (field: file)",
+        "responses": { "201": { "description": "Uploaded file URL and metadata" } }
       }
     },
     "/api/v1/notifications": {
@@ -436,6 +578,13 @@
         "tags": ["Admin"],
         "summary": "Get dashboard KPIs and recent bookings",
         "responses": { "200": { "description": "Dashboard stats" } }
+      }
+    },
+    "/api/v1/admin/cache/clear": {
+      "post": {
+        "tags": ["Admin"],
+        "summary": "Clear Redis venue and slot cache (Admin only)",
+        "responses": { "200": { "description": "Cache cleared" } }
       }
     },
     "/api/v1/admin/audit-logs": {

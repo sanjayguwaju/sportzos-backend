@@ -7,6 +7,7 @@ import { Coach } from "../../models/Coach.model";
 import { authenticate, AuthRequest } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import { ApiError, sendSuccess } from "../../utils/ApiResponse";
+import { delCacheByPrefix } from "../../config/redis";
 
 const router = Router();
 
@@ -19,6 +20,7 @@ async function recalculateAverageRating(targetType: string, targetId: string) {
 
   if (targetType === "venue") {
     await Venue.findByIdAndUpdate(targetId, { rating: avg });
+    await delCacheByPrefix("venues:list:");
   } else if (targetType === "coach") {
     await Coach.findByIdAndUpdate(targetId, { rating: avg });
   }

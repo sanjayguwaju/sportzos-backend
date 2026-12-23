@@ -107,4 +107,15 @@ router.get("/registrations/me", authenticate, async (req: AuthRequest, res: Resp
   return sendSuccess(res, registrations);
 });
 
+router.get("/:id/registrations", authenticate, async (req: AuthRequest, res: Response) => {
+  if (!["admin", "organizer"].includes(req.user!.role)) {
+    throw new ApiError(403, "Only organizers or admins can view event registrations");
+  }
+  const registrations = await EventRegistration.find({ event: req.params.id })
+    .populate("user", "name email phone")
+    .sort({ createdAt: -1 })
+    .lean();
+  return sendSuccess(res, registrations);
+});
+
 export default router;

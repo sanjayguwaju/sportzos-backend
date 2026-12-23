@@ -5,6 +5,7 @@ import { CoachSession } from "../../models/CoachSession.model";
 import { authenticate, authorize, AuthRequest } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import { ApiError, sendSuccess } from "../../utils/ApiResponse";
+import { notifyUser } from "../../utils/helpers";
 
 const router = Router();
 
@@ -82,14 +83,49 @@ router.post(
       player: req.user!.id,
       fee: coach.hourlyRate,
     });
+
+    await notifyUser(
+      coach.user,
+      "booking_confirmed",
+      "New Coaching Session",
+      `${req.user!.name} booked a ${req.body.sport} session on ${req.body.date} (${req.body.startTime}-${req.body.endTime}).`,
+      { sessionId: session._id }
+    );
+
     return sendSuccess(res, session, "Coaching session booked", 201);
   }
 );
 
 router.patch("/sessions/:id/status", authenticate, async (req: AuthRequest, res: Response) => {
   const { status } = req.body;
-  const session = await CoachSession.findByIdAndUpdate(req.params.id, { status }, { new: true });
+  const allowed = ["pending", "confirmed", "completed", "cancelled"];
+  if (!allowed.includes(status)) {
+    throw new ApiError(400, "Invalid session status");
+  }
+
+  const session = await CoachSession.findById(req.params.id).populate("coach", "user");
   if (!session) throw new ApiError(404, "Session not found");
+
+  const coachUserId = String((session.coach as { user?: unknown } | undefined)?.user || "");
+  const isPlayer = String(session.player) === req.user!.id;
+  const isCoach = coachUserId === req.user!.id;
+  const isAdmin = req.user!.role === "admin";
+
+  if (!isAdmin && !isCoach && !(isPlayer && status === "cancelled")) {
+    throw new ApiError(403, "Not allowed to update this coaching session");
+  }
+
+  session.status = status;
+  await session.save();
+
+  await notifyUser(
+    session.player,
+    status === "cancelled" ? "booking_cancelled" : "booking_confirmed",
+    `Coaching Session ${status}`,
+    `Your ${session.sport} coaching session on ${session.date} (${session.startTime}-${session.endTime}) is ${status}.`,
+    { sessionId: session._id }
+  );
+
   return sendSuccess(res, session, `Session ${status}`);
 });
 

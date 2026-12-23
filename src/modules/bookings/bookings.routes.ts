@@ -90,7 +90,26 @@ router.post(
       const venue = await Venue.findById(venueId);
       if (!venue || !venue.isActive) throw new ApiError(404, "Venue not found");
 
-      const redisHeld = await hasActiveSlotHold(String(venueId), courtName, date, startTime);
+      const resource = venue.resources?.find((r) => r.name === courtName);
+      if ((venue.blockedDates || []).includes(date) || resource?.status === "maintenance") {
+        throw new ApiError(409, "Selected venue date or court is blocked for maintenance");
+      }
+
+      const startHour = parseInt(startTime.split(":")[0], 10);
+      const endHour = parseInt(endTime.split(":")[0], 10);
+      if (Number.isNaN(startHour) || Number.isNaN(endHour) || endHour <= startHour) {
+        throw new ApiError(400, "End time must be after start time");
+      }
+
+      const slotHours: string[] = [];
+      for (let h = startHour; h < endHour; h++) {
+        slotHours.push(`${String(h).padStart(2, "0")}:00`);
+      }
+
+      const redisHoldChecks = await Promise.all(
+        slotHours.map((hr) => hasActiveSlotHold(String(venueId), courtName, date, hr))
+      );
+      const redisHeld = redisHoldChecks.some(Boolean);
       const conflict = await Booking.findOne({
         venue: venueId,
         resourceName: courtName,
@@ -102,10 +121,21 @@ router.post(
         throw new ApiError(409, "Selected time slot is currently held or already booked");
       }
 
-      const startHour = parseInt(startTime.split(":")[0], 10);
-      const endHour = parseInt(endTime.split(":")[0], 10);
-      const duration = Math.max(1, endHour - startHour);
-      const totalAmount = duration * venue.hourlyRate;
+      const baseRate = resource?.hourlyRate ?? venue.hourlyRate;
+      const dayOfWeek = new Date(`${date}T00:00:00`).getDay();
+      let totalAmount = 0;
+      for (const hr of slotHours) {
+        let hourRate = baseRate;
+        for (const rule of venue.pricingRules || []) {
+          const dayMatch = !rule.daysOfWeek?.length || rule.daysOfWeek.includes(dayOfWeek);
+          if (dayMatch && hr >= rule.startTime && hr < rule.endTime) {
+            hourRate = Math.round(baseRate * rule.multiplier);
+            break;
+          }
+        }
+        totalAmount += hourRate;
+      }
+
       const { platformFee, netAmount } = calculateFeeBreakdown(totalAmount);
 
       const booking = await Booking.create({
@@ -125,7 +155,11 @@ router.post(
         notes,
       });
 
-      await setSlotHold(String(venueId), courtName, date, startTime, String(booking._id), HOLD_DURATION_SECONDS);
+      await Promise.all(
+        slotHours.map((hr) =>
+          setSlotHold(String(venueId), courtName, date, hr, String(booking._id), HOLD_DURATION_SECONDS)
+        )
+      );
       await delCacheByPrefix(`venues:slots:${venueId}:`);
       await broadcastSlotUpdate({
         venueId: String(venueId),
@@ -157,11 +191,18 @@ router.patch("/:id/status", async (req: AuthRequest, res: Response) => {
   const booking = await Booking.findById(req.params.id).populate("venue", "name owner");
   if (!booking) throw new ApiError(404, "Booking not found");
 
-  if (req.user!.role === "player" && String(booking.user) !== req.user!.id) {
-    throw new ApiError(403, "Not allowed to update this booking");
-  }
-  if (req.user!.role === "player" && status !== "cancelled") {
-    throw new ApiError(403, "Players can only cancel bookings");
+  const venueOwnerId = String((booking.venue as { owner?: unknown })?.owner || "");
+  const isOwner = String(booking.user) === req.user!.id;
+  const isVenueOwner = req.user!.role === "venue_owner" && venueOwnerId === req.user!.id;
+  const isAdmin = req.user!.role === "admin";
+
+  if (!isAdmin && !isVenueOwner) {
+    if (!isOwner) {
+      throw new ApiError(403, "Not allowed to update this booking");
+    }
+    if (status !== "cancelled") {
+      throw new ApiError(403, "Only venue owners or admins can set this booking status");
+    }
   }
 
   booking.status = status;
@@ -172,8 +213,14 @@ router.patch("/:id/status", async (req: AuthRequest, res: Response) => {
   await booking.save();
 
   const venueId = String((booking.venue as { _id?: unknown })?._id || booking.venue);
-  if (["confirmed", "cancelled", "completed"].includes(status)) {
-    await clearSlotHold(venueId, booking.resourceName, booking.date, booking.startTime);
+  if (["confirmed", "cancelled", "completed", "no_show"].includes(status)) {
+    const sH = parseInt(booking.startTime.split(":")[0], 10);
+    const eH = parseInt(booking.endTime.split(":")[0], 10);
+    const hrs: string[] = [];
+    for (let h = sH; h < Math.max(sH + 1, eH); h++) {
+      hrs.push(`${String(h).padStart(2, "0")}:00`);
+    }
+    await Promise.all(hrs.map((hr) => clearSlotHold(venueId, booking.resourceName, booking.date, hr)));
     await delCacheByPrefix(`venues:slots:${venueId}:`);
     await broadcastSlotUpdate({
       venueId,

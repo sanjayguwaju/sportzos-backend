@@ -7,6 +7,7 @@ import { Booking } from "../../models/Booking.model";
 import { CoachSession } from "../../models/CoachSession.model";
 import { EventRegistration } from "../../models/EventRegistration.model";
 import { Order } from "../../models/Order.model";
+import { Product } from "../../models/Product.model";
 import { env } from "../../config/env";
 import { authenticate, authorize, AuthRequest } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
@@ -35,7 +36,13 @@ async function settlePaymentReference(payment: InstanceType<typeof Payment>) {
     );
     if (booking) {
       const venueId = String(booking.venue);
-      await clearSlotHold(venueId, booking.resourceName, booking.date, booking.startTime);
+      const sH = parseInt(booking.startTime.split(":")[0], 10);
+      const eH = parseInt(booking.endTime.split(":")[0], 10);
+      const hrs: string[] = [];
+      for (let h = sH; h < Math.max(sH + 1, eH); h++) {
+        hrs.push(`${String(h).padStart(2, "0")}:00`);
+      }
+      await Promise.all(hrs.map((hr) => clearSlotHold(venueId, booking.resourceName, booking.date, hr)));
       await delCacheByPrefix(`venues:slots:${venueId}:`);
       await publishEvent(REDIS_CHANNELS.SLOTS, {
         venueId,
@@ -108,9 +115,13 @@ router.post("/webhooks/khalti", async (req: Request, res: Response) => {
 router.use(authenticate);
 
 router.get("/", async (req: AuthRequest, res: Response) => {
-  const filter = req.user!.role === "admin" ? {} : { user: req.user!.id };
+  const filter =
+    req.user!.role === "admin"
+      ? {}
+      : { $or: [{ user: req.user!.id }, { payee: req.user!.id }] };
   const payments = await Payment.find(filter)
     .populate("user", "name email")
+    .populate("payee", "name email role")
     .sort({ createdAt: -1 })
     .lean();
   return sendSuccess(res, payments);
@@ -143,6 +154,18 @@ router.post(
     if (referenceType === "booking") {
       const b = await Booking.findById(referenceId).populate("venue", "owner");
       payeeId = (b?.venue as { owner?: unknown } | undefined)?.owner;
+    } else if (referenceType === "coach_session") {
+      const cs = await CoachSession.findById(referenceId).populate("coach", "user");
+      payeeId = (cs?.coach as { user?: unknown } | undefined)?.user;
+    } else if (referenceType === "event") {
+      const reg = await EventRegistration.findById(referenceId).populate("event", "organizer");
+      payeeId = (reg?.event as { organizer?: unknown } | undefined)?.organizer;
+    } else if (referenceType === "order") {
+      const ord = await Order.findById(referenceId).lean();
+      if (ord?.items?.[0]?.product) {
+        const prod = await Product.findById(ord.items[0].product).select("seller").lean();
+        payeeId = prod?.seller;
+      }
     }
 
     let gatewayData: Record<string, unknown> = {};
@@ -274,6 +297,46 @@ router.post(
     });
 
     return sendSuccess(res, refund, "Refund processed", 201);
+  }
+);
+
+router.patch(
+  "/refunds/:id/status",
+  authorize("manage", "Admin"),
+  [body("status").isIn(["completed", "rejected"]).withMessage("Status must be completed or rejected"), validateRequest],
+  async (req: AuthRequest, res: Response) => {
+    const refund = await Refund.findById(req.params.id);
+    if (!refund) throw new ApiError(404, "Refund not found");
+    if (refund.status !== "pending") {
+      throw new ApiError(400, `Refund is already ${refund.status}`);
+    }
+
+    refund.status = req.body.status;
+    refund.processedBy = req.user!.id as unknown as typeof refund.processedBy;
+    refund.processedAt = new Date();
+    await refund.save();
+
+    if (req.body.status === "completed") {
+      await Payment.findByIdAndUpdate(refund.payment, { status: "refunded" });
+    }
+
+    await notifyUser(
+      refund.requestedBy,
+      "refund_processed",
+      `Refund ${req.body.status}`,
+      `Your refund ${refund.refundNumber} of NPR ${refund.amount} has been ${req.body.status}.`,
+      { refundId: refund._id }
+    );
+
+    await logAudit({
+      actor: req.user!.id,
+      action: `refund.${req.body.status}`,
+      entityType: "Refund",
+      entityId: String(refund._id),
+      details: { refundNumber: refund.refundNumber, amount: refund.amount, status: req.body.status },
+    });
+
+    return sendSuccess(res, refund, `Refund ${req.body.status}`);
   }
 );
 

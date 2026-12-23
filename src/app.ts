@@ -63,7 +63,7 @@ app.get("/health", (_req, res) => {
   const isHealthy = dbStatus === "connected" && redisStatus === "connected";
   res.json({
     status: isHealthy ? "ok" : "degraded",
-    service: "sme-api",
+    service: "sportzos-api",
     timestamp: new Date().toISOString(),
     database: dbStatus,
     redis: redisStatus,
